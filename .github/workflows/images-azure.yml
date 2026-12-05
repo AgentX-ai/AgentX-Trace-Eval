@@ -1,0 +1,46 @@
+name: Images (Azure)
+
+# The engine image agentx-dev runs (Deployment agentx-trace-eval), in the Azure registry
+# ksiegoboty.azurecr.io, replacing the Cloud Build trigger agentx-trace-eval-dev (Cloud Build stopped
+# after the 3 Dec 2026 incident). main = agentx-trace-eval/dev, tagged with the short commit and
+# latest. Only builds and pushes; rolling the Deployment stays manual.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-azure-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    runs-on: ${{ fromJSON(vars.ACTIONS_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write # Azure sign-in without a stored password (OIDC)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Azure CLI
+        run: command -v az >/dev/null || curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+      # Identity ksiegoboty-images-build: Contributor on the ksiegoboty registry only, federated for
+      # this repo's main branch (credential trace-eval-main; this repo uses GitHub's immutable OIDC
+      # subject). The ids are not secret.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: 84eaf440-9fb7-4f30-8716-53d9bdf3641e
+          tenant-id: 3a94d2cd-f164-41bb-8c73-dd6a923f26ce
+          subscription-id: 3d19b3fa-08d3-4a33-925b-bb53cc4b7233
+      - name: Build in the Azure registry
+        run: |
+          sha="${GITHUB_SHA::7}"
+          image=agentx-trace-eval/dev
+          az acr build --registry ksiegoboty --image "$image:$sha" --image "$image:latest" \
+            --file Dockerfile . --output none
+          echo "- ksiegoboty.azurecr.io/$image:$sha" >> "$GITHUB_STEP_SUMMARY"
